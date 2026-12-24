@@ -1,0 +1,113 @@
+====================================
+1. requirements.txt
+====================================
+flask>=3.0.0
+google-genai>=1.0.0
+requests>=2.31.0
+gunicorn>=22.0.0
+
+====================================
+2. app.py
+====================================
+import os
+import requests
+from flask import Flask, request, jsonify, render_template_string
+from google import genai
+
+app = Flask(__name__)
+
+# Environment variables (set these in your host/browser deployment settings)
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
+WHATSAPP_PHONE_NUMBER_ID = os.environ.get("WHATSAPP_PHONE_NUMBER_ID", "")
+VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "my_verify_token")
+
+client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+MODEL_NAME = "gemini-2.5-flash"
+
+# Simple in-memory conversation log for the browser dashboard
+recent_messages = []
+
+DASHBOARD_HTML = """
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Gemini WhatsApp Bot Dashboard</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 16px; background: #f5f7fa; }
+    .card { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); margin-bottom: 20px; }
+    input, button { padding: 10px; font-size: 14px; }
+    input { width: 70%; border: 1px solid #ccc; border-radius: 6px; }
+    button { background: #1a73e8; color: white; border: none; border-radius: 6px; cursor: pointer; }
+    .msg { border-bottom: 1px solid #eee; padding: 8px 0; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 12px; background: #e6f4ea; color: #137333; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Gemini AI WhatsApp Bot</h2>
+    <p>Status: <span class="badge">{{ status }}</span></p>
+    <p>Webhook URL: <code>{{ webhook_url }}</code></p>
+  </div>
+
+  <div class="card">
+    <h3>Test Gemini Bot in Browser</h3>
+    <form method="POST" action="/test">
+      <input type="text" name="prompt" placeholder="Type a message to test Gemini..." required />
+      <button type="submit">Send</button>
+    </form>
+    {% if test_reply %}
+      <p><strong>Reply:</strong> {{ test_reply }}</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h3>Recent WhatsApp Messages</h3>
+    {% for m in messages %}
+      <div class="msg">
+        <strong>From {{ m.sender }}:</strong> {{ m.incoming }}<br />
+        <strong>Bot:</strong> {{ m.reply }}
+      </div>
+    {% else %}
+      <p>No WhatsApp messages received yet.</p>
+    {% endfor %}
+  </div>
+</body>
+</html>
+"""
+
+def ask_gemini(user_text: str) -> str:
+    if not client:
+        return "GEMINI_API_KEY is not configured."
+    response = client.models.generate_content(
+        model=MODEL_NAME,
+        contents=user_text,
+    )
+    return (response.text or "").strip() or "Sorry, I couldn't generate a response."
+
+def send_whatsapp_message(to_number: str, text: str) -> None:
+    if not WHATSAPP_TOKEN or not WHATSAPP_PHONE_NUMBER_ID:
+        return
+    url = f"https://graph.facebook.com/v21.0/{WHATSAPP_PHONE_NUMBER_ID}/messages"
+    headers = {
+        "Authorization": f"Bearer {WHATSAPP_TOKEN}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "messaging_product": "whatsapp",
+        "to": to_number,
+        "type": "text",
+        "text": {"body": text[:4096]},
+    }
+    requests.post(url, headers=headers, json=payload, timeout=15)
+
+@app.route("/", methods=["GET"])
+def home():
+    status = "Ready" if GEMINI_API_KEY else "Missing GEMINI_API_KEY"
+    webhook_url = request.url_root.rstrip("/") + "/webhook"
+    return render_template_string(
+        DASHBOARD_HTML,
+        status=status,
+        webhook_url=webhook_url,
+        messages=reversed(recent_messages[-20:]),… 
